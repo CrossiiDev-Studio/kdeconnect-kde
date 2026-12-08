@@ -54,9 +54,12 @@ void MdnshDiscovery::onStop()
 
 void MdnshDiscovery::onNetworkChange()
 {
-    mdnsAnnouncer.onNetworkChange();
-    mdnsDiscoverer.stopDiscovering();
-    mdnsDiscoverer.startDiscovering(kServiceType);
+    // Hard restart: stop/start announcer+discoverer so sockets are rebound.
+    // A soft rediscover alone can leave mdns.h sockets stale after sleep/WLAN change
+    // (seen on macOS: dns-sd still sees peers, but we never get MDNS Discovered).
+    qCDebug(KDECONNECT_CORE) << "Restarting mDNS discovery after network change";
+    onStop();
+    onStart();
 }
 
 #include "moc_mdnshdiscovery.cpp"

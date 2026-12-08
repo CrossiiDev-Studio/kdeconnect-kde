@@ -141,7 +141,14 @@ void Notification::updateKNotification()
         });
     }
 
+    // On macOS, KF6Notifications encodes the pixmap via ImageIO (PNGWritePlugin /
+    // setContentImage). With Craft debug packaging that path can SIGBUS and kill the
+    // whole indicator+daemon process. Prefer text-only notifications until that is fixed.
+#if defined(Q_OS_MACOS)
+    m_notification->setPixmap(QPixmap());
+#else
     m_notification->setPixmap(m_contents.iconPath.isEmpty() ? QPixmap() : QPixmap(m_contents.iconPath, "PNG"));
+#endif
 }
 
 QString Notification::getConversationMessages(bool supportsMarkup) const

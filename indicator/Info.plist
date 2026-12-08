@@ -34,6 +34,11 @@
     <string>Bluetooth is an alternative to WiFi to pair your device</string>
     <key>LSUIElement</key>
     <string>1</string>
+    <!-- Keep menubar indicator alive: macOS otherwise auto-terminates idle LSUIElement apps -->
+    <key>NSSupportsAutomaticTermination</key>
+    <false/>
+    <key>NSSupportsSuddenTermination</key>
+    <false/>
     <key>NSHighResolutionCapable</key>
     <string>True</string>
     <key>NSServices</key>

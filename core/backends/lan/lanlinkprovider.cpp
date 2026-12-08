@@ -72,7 +72,12 @@ LanLinkProvider::LanLinkProvider(bool testMode, bool isDisabled)
     }
 #endif
 
+#ifdef Q_OS_MACOS
+    // Give Wi-Fi/interfaces a moment after wake/display-on before rebinding discovery.
+    m_combineNetworkChangeTimer.setInterval(500);
+#else
     m_combineNetworkChangeTimer.setInterval(0); // increase this if waiting a single event-loop iteration is not enough
+#endif
     m_combineNetworkChangeTimer.setSingleShot(true);
     connect(&m_combineNetworkChangeTimer, &QTimer::timeout, this, &LanLinkProvider::debouncedOnNetworkChange);
 
@@ -190,6 +195,13 @@ void LanLinkProvider::debouncedOnNetworkChange()
     }
 
     Q_ASSERT(m_tcpPort != 0);
+
+    // Rebind UDP identity socket so we can receive replies after sleep/iface churn.
+    const QHostAddress bindAddress = m_testMode ? m_testLoopbackAddress : QHostAddress::Any;
+    m_udpSocket.close();
+    if (!m_udpSocket.bind(bindAddress, UDP_PORT, QUdpSocket::ShareAddress)) {
+        qCWarning(KDECONNECT_CORE) << "Failed to rebind UDP socket on port" << UDP_PORT << m_udpSocket.errorString();
+    }
 
     broadcastUdpDiscoveryPacket();
     m_mdnsDiscovery->onNetworkChange();

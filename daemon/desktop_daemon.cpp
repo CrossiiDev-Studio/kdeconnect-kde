@@ -32,7 +32,10 @@ void DesktopDaemon::askPairingConfirmation(Device *device)
 {
     KNotification *notification = new KNotification(QStringLiteral("pairingRequest"), KNotification::NotificationFlag::Persistent);
     QTimer::singleShot(PairingHandler::pairingTimeoutMsec, notification, &KNotification::close);
+#ifndef Q_OS_MACOS
+    // On macOS KF6Notifications encodes icons via ImageIO (setContentImage) and can SIGBUS.
     notification->setIconName(QStringLiteral("dialog-information"));
+#endif
     notification->setComponentName(QStringLiteral("kdeconnect"));
     notification->setTitle(QStringLiteral("KDE Connect"));
     notification->setText(i18n("Pairing request from %1\nKey: %2", device->name().toHtmlEscaped(), device->verificationKey()));
@@ -77,7 +80,13 @@ KJobTrackerInterface *DesktopDaemon::jobTracker()
 Q_SCRIPTABLE void DesktopDaemon::sendSimpleNotification(const QString &eventId, const QString &title, const QString &text, const QString &iconName)
 {
     KNotification *notification = new KNotification(eventId);
+#ifndef Q_OS_MACOS
+    // On macOS KF6Notifications encodes icons via ImageIO (setContentImage) and can SIGBUS
+    // (seen with batteryLow / battery-040). Text-only notifications avoid killing the daemon.
     notification->setIconName(iconName);
+#else
+    Q_UNUSED(iconName);
+#endif
     notification->setComponentName(QStringLiteral("kdeconnect"));
     notification->setTitle(title);
     notification->setText(text);

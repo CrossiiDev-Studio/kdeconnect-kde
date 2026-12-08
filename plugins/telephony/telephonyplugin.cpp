@@ -49,6 +49,8 @@ void TelephonyPlugin::createNotification(const NetworkPacket &np)
         m_currentCallNotification = new KNotification(type, KNotification::Persistent);
     }
 
+#ifndef Q_OS_MACOS
+    // On macOS KF6Notifications icon encoding via ImageIO can SIGBUS (setContentImage).
     if (!phoneThumbnail.isEmpty()) {
         QPixmap photo;
         photo.loadFromData(phoneThumbnail, "JPEG");
@@ -56,6 +58,10 @@ void TelephonyPlugin::createNotification(const NetworkPacket &np)
     } else {
         m_currentCallNotification->setIconName(icon);
     }
+#else
+    Q_UNUSED(icon);
+    Q_UNUSED(phoneThumbnail);
+#endif
     m_currentCallNotification->setComponentName(QStringLiteral("kdeconnect"));
     m_currentCallNotification->setTitle(device()->name());
     m_currentCallNotification->setText(content);

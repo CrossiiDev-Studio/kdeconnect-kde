@@ -1,4 +1,39 @@
-# KDE Connect - desktop app
+# KDE Connect — CrossiiDev-Studio Fork (macOS local fixes)
+
+This repository is the **[CrossiiDev-Studio](https://github.com/CrossiiDev-Studio/kdeconnect-kde)** fork of the KDE Connect **desktop** sources, maintained for a **local macOS Craft Debug build** with stability and reconnect patches.
+
+- **Upstream (canonical):** [invent.kde.org/network/kdeconnect-kde](https://invent.kde.org/network/kdeconnect-kde)
+- **Upstream GitHub mirror:** [github.com/kde/kdeconnect-kde](https://github.com/kde/kdeconnect-kde)
+- **This fork:** [github.com/CrossiiDev-Studio/kdeconnect-kde](https://github.com/CrossiiDev-Studio/kdeconnect-kde)
+- **Release notes (macOS fixes):** [RELEASE_NOTES.md](./RELEASE_NOTES.md)
+- **Technical summary:** [`.cursor/plans/macos-local-fixes-today.en.md`](.cursor/plans/macos-local-fixes-today.en.md)
+
+This is **not** an official KDE Connect release. Patches here target macOS menubar/daemon reliability; they are not automatically submitted to invent.kde.org.
+
+### What this fork adds (macOS)
+
+- Hard mDNS restart + UDP rebind and wake-driven rediscovery after sleep / Wi-Fi churn
+- Avoid ImageIO `SIGBUS` crashes from notification/alert icons (text-only notifications on macOS)
+- Disable Automatic Termination / Sudden Termination for the LSUIElement indicator
+- Apply private D-Bus address in-process (`qputenv`) so the embedded daemon can attach to the session bus
+- Craft Debug helpers under `scripts/macos-debug/`
+
+### Quick start (macOS Craft Debug)
+
+1. Build and deploy with [Craft](https://community.kde.org/Craft) (typical deploy: `/Applications/KDE Connect.app`).
+2. Adjust `CRAFTROOT` in `scripts/macos-debug/run-kdeconnect-debug.sh` if needed.
+3. Launch with continuous logging:
+
+```bash
+./scripts/macos-debug/run-kdeconnect-debug.sh
+tail -f ~/Library/Logs/kdeconnect-debug.log
+```
+
+See [RELEASE_NOTES.md](./RELEASE_NOTES.md) for verification checklist and known limitations.
+
+---
+
+# KDE Connect - desktop app (upstream overview)
 
 KDE Connect is a multi-platform app that allows your devices to communicate (eg: your phone and your computer).
 
@@ -36,6 +71,8 @@ found the repo :), instructions are
 ### On Mac or Windows
 Platforms other than Linux are not officially supported, as there has yet to be an official release of KDE Connect for MacOS or Windows. However, most of the features have already been ported to windows so you can compile KDE Connect for Windows using [Craft](https://community.kde.org/Craft). It hasn't yet been completely tested on MacOS, contributions and feedback are welcome!
 
+For this CrossiiDev-Studio fork's macOS Debug workflow, prefer the Quick start section at the top of this README and [RELEASE_NOTES.md](./RELEASE_NOTES.md).
+
 ### On BSD
 It should work, but no promises :)
 
@@ -68,13 +105,15 @@ NetworkPackets can also have binary data attached that can't be serialized to JS
 
 ## Contributing
 
-To contribute patches, use [KDE Connect's GitLab](https://invent.kde.org/network/kdeconnect-kde). There you can also find a task list with stuff to do and links to other relevant resources. It is a good idea to also subscribe to the [KDE Connect mailing list](https://mail.kde.org/mailman/listinfo/kdeconnect). We can also be reached on IRC at #kdeconnect on irc.libera.chat or on [Telegram](https://t.me/joinchat/AOS6gA37orb2dZCLhqbZjg), contributions and feedback are warmly welcomed.
+Upstream contributions belong on [KDE Connect's GitLab](https://invent.kde.org/network/kdeconnect-kde) (invent.kde.org). Subscribe to the [KDE Connect mailing list](https://mail.kde.org/mailman/listinfo/kdeconnect), IRC `#kdeconnect` on irc.libera.chat, or [Telegram](https://t.me/joinchat/AOS6gA37orb2dZCLhqbZjg).
 
-For bug reporting, please use [KDE's Bugzilla](https://bugs.kde.org). Please do not use the issue tracker in GitLab since we want to keep everything in one place.
+For bug reporting against **upstream**, use [KDE's Bugzilla](https://bugs.kde.org).
+
+This **CrossiiDev-Studio** fork tracks local macOS fixes. Do not assume changes here are (or will be) submitted upstream unless done in a separate, intentional upstream workflow.
 
 Please know that all translations for all KDE apps are handled by the [localization team](https://l10n.kde.org/). If you would like to submit a translation, that should be done by working with the proper team for that language.
 
 ## License
 [GNU GPL v2](https://www.gnu.org/licenses/gpl-2.0.html) and [GNU GPL v3](https://www.gnu.org/licenses/gpl-3.0.html)
 
-If you are reading this from Github, you should know that this is just a mirror of the [KDE Project repo](https://invent.kde.org/network/kdeconnect-kde).
+The canonical project lives at [invent.kde.org/network/kdeconnect-kde](https://invent.kde.org/network/kdeconnect-kde). The [github.com/kde/kdeconnect-kde](https://github.com/kde/kdeconnect-kde) repository is a mirror. This GitHub repo under CrossiiDev-Studio is a **fork with local macOS fixes**, not the upstream project home.

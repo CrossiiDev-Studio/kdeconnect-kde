@@ -21,10 +21,6 @@
 #include <KStatusNotifierItem>
 #endif
 
-#ifdef Q_OS_MACOS
-#include <QMessageBox>
-#endif
-
 #include <KAboutData>
 #include <KColorSchemeManager>
 #include <KCrash>
@@ -69,12 +65,9 @@ int main(int argc, char **argv)
     // On macOS there's nothing that autostarts the dbus daemon, we have to do it. Needs a QApplication.
     int dbusStatus = DBusHelper::startDBusDaemon();
     if (dbusStatus) {
-        QMessageBox::critical(nullptr,
-                              i18n("KDE Connect"),
-                              i18n("Cannot connect to DBus\n"
-                                   "KDE Connect will quit"),
-                              QMessageBox::Abort,
-                              QMessageBox::Abort);
+        // Avoid QMessageBox/NSAlert here: with incomplete Craft icon packaging,
+        // native alert icon loading can SIGBUS in ImageIO (seen on macOS debug builds).
+        qCritical() << "Cannot connect to DBus, KDE Connect will quit. status=" << dbusStatus;
         return dbusStatus;
     }
 #endif

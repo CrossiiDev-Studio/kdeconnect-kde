@@ -150,6 +150,12 @@ int startDBusDaemon()
     }
 
     setLaunchctlEnv(dbusAddress);
+    // Current process does not inherit launchctl setenv; Qt needs the socket in-process too.
+    const QByteArray socketPath = QFile::encodeName(dbusAddress);
+    qputenv(DBUS_LAUNCHD_SESSION_BUS_SOCKET.toUtf8().constData(), socketPath);
+    QByteArray sessionBusAddress = QByteArrayLiteral("unix:path=");
+    sessionBusAddress += socketPath;
+    qputenv("DBUS_SESSION_BUS_ADDRESS", sessionBusAddress);
 
     if (!QDBusConnection::sessionBus().isConnected()) {
         qCCritical(KDECONNECT_CORE) << "Invalid env:" << dbusAddress;
