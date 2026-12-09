@@ -3,7 +3,7 @@
 **Project:** [CrossiiDev-Studio/kdeconnect-kde](https://github.com/CrossiiDev-Studio/kdeconnect-kde)  
 **Upstream:** [invent.kde.org/network/kdeconnect-kde](https://invent.kde.org/network/kdeconnect-kde) (also mirrored at [github.com/kde/kdeconnect-kde](https://github.com/kde/kdeconnect-kde))  
 **Channel:** Debug / local macOS fixes build (not an official KDE release)  
-**Date:** 2026-12-09 (reconnect hard-restart follow-up)
+**Date:** 2026-12-09 (menubar icon + Open App follow-up)
 
 This fork packages local macOS stability and reconnect patches on top of upstream KDE Connect desktop sources. It is intended for Craft Debug builds on macOS. It is **not** an official KDE Connect release and is **not** submitted to invent.kde.org from this workflow.
 
@@ -18,10 +18,23 @@ Detailed technical write-up: [`.cursor/plans/macos-local-fixes-today.en.md`](.cu
 - Menubar indicator less likely to be silently killed by Automatic Termination (TAL).
 - Private D-Bus session address applied in-process so the embedded daemon can start cleanly.
 - Helper scripts for Craft Debug launch and continuous logging.
+- Menubar tray icon loads from a bundled Qt resource (no missing Craft icon path).
+- “Open app” launches `kdeconnect-app` from inside the `.app` bundle.
 
 ---
 
 ## Changes
+
+### Menubar icon missing / Open App broken (Craft Debug)
+
+**Problem:** The indicator looked up `kdeconnectindicator.svg` via `AppLocalDataLocation`, but Craft’s macOS packager omits `share/icons` (and the `share/kdeconnect-icons` workaround was not in the `.app` Resources). Separately, `kdeconnect-app` installed only to Craft `bin/`, not `Contents/MacOS`, so OpenConfig’s `applicationDirPath()/kdeconnect-app` launch failed.
+
+**Changes:**
+
+- Embed `kdeconnectindicator.svg` in `icons/custom_icons.qrc` and load it from the resource in `indicatorhelper_mac.cpp` (GenericDataLocation fallback).
+- On Apple, install `kdeconnect-app` with the same `Contents/MacOS` destination as the other helpers.
+
+**Files:** `icons/custom_icons.qrc`, `indicator/indicatorhelper_mac.cpp`, `app/CMakeLists.txt`, `core/openconfig.cpp`
 
 ### Reconnect after sleep / network change
 
@@ -106,6 +119,8 @@ Useful reconnect markers in logs / system log:
 - [ ] Wi-Fi toggle: disconnect then reconnect without app kill
 - [ ] Phone notification / share: no ImageIO crash
 - [ ] Long idle: process still alive (TAL disabled)
+- [ ] Menubar shows KDE Connect tray icon (mask/template)
+- [ ] Indicator menu → Open app starts `kdeconnect-app` UI
 
 ---
 

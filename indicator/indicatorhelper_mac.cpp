@@ -9,6 +9,7 @@
 #include <KLocalizedString>
 #include <QApplication>
 #include <QDebug>
+#include <QFile>
 #include <QIcon>
 #include <QStandardPaths>
 
@@ -27,9 +28,16 @@ IndicatorHelper::~IndicatorHelper()
 
 void IndicatorHelper::systrayIconHook(KStatusNotifierItem &systray)
 {
-    QString iconPathInBundle = QStringLiteral("kdeconnect-icons/hicolor/scalable/apps/kdeconnectindicator.svg");
-    QString iconPath = QStandardPaths::locate(QStandardPaths::AppLocalDataLocation, iconPathInBundle);
-    QIcon icon(iconPath);
+    // Prefer the Qt resource: Craft macOS packaging omits share/icons (and often
+    // share/kdeconnect-icons) from the .app bundle, so AppLocalDataLocation lookup fails.
+    QIcon icon;
+    const QString resourceIcon = QStringLiteral(":/icons/kdeconnect/kdeconnectindicator.svg");
+    if (QFile::exists(resourceIcon)) {
+        icon = QIcon(resourceIcon);
+    } else {
+        const QString iconPathInBundle = QStringLiteral("kdeconnect-icons/hicolor/scalable/apps/kdeconnectindicator.svg");
+        icon = QIcon(QStandardPaths::locate(QStandardPaths::GenericDataLocation, iconPathInBundle));
+    }
     icon.setIsMask(true); // Make icon adapt to menu bar color
     systray.setIconByPixmap(icon);
 }

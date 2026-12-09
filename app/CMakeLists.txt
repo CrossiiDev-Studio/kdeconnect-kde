@@ -67,5 +67,12 @@ if (APPLE)
 endif()
 
 set_target_properties(kdeconnect-app PROPERTIES MACOSX_BUNDLE FALSE)
-install(TARGETS kdeconnect-app ${KDECONNECT_INSTALL_TARGETS_DEFAULT_ARGS_BUNDLE})
+# On macOS install next to the indicator inside the single .app bundle (Contents/MacOS),
+# so OpenConfig can launch applicationDirPath()/kdeconnect-app. The BUNDLE install args
+# would leave a non-bundle executable in prefix/bin only, outside the packaged app.
+if (APPLE)
+    install(TARGETS kdeconnect-app ${KDECONNECT_INSTALL_TARGETS_DEFAULT_ARGS})
+else()
+    install(TARGETS kdeconnect-app ${KDECONNECT_INSTALL_TARGETS_DEFAULT_ARGS_BUNDLE})
+endif()
 install(PROGRAMS org.kde.kdeconnect.app.desktop DESTINATION ${KDE_INSTALL_APPDIR})

@@ -17,6 +17,7 @@ This is **not** an official KDE Connect release. Patches here target macOS menub
 - Disable Automatic Termination / Sudden Termination for the LSUIElement indicator
 - Apply private D-Bus address in-process (`qputenv`) so the embedded daemon can attach to the session bus
 - Craft Debug helpers under `scripts/macos-debug/`
+- Menubar tray icon from Qt resource; `kdeconnect-app` packaged in `Contents/MacOS` for Open app
 
 ### Quick start (macOS Craft Debug)
 
