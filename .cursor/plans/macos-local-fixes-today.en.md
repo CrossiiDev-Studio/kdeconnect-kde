@@ -152,27 +152,28 @@ After display sleep or link drop: app alive, UDP/TCP 1716 listening, Pixel somet
 
 ### Root cause
 1. Linux `login1` PrepareForSleep/Wake in `LinkProvider` does nothing useful on macOS.  
-2. Soft mDNS `onNetworkChange` (stop/start discoverer only) left `mdns.h` sockets stale.  
-3. Display sleep correlates with link destroy without a full network "offline" signal that always triggers a healthy rediscovery.
+2. Soft mDNS `onNetworkChange` (stop/start on the same Announcer/Discoverer) can leave `mdns.h` discovery silent after sleep - `dns-sd` still sees peers, but no `MDNS Discovered` (seen 2026-12-09 11:46-14:40).  
+3. Cold start works because it builds a **new** `MdnshDiscovery`, binds UDP, listens TCP, then announces/queries - phone often connects inbound (`newTcpConnection`) before mDNS completes.  
+4. Soft path never recreated those objects or the TCP listen stack.
 
 ### What changed
 
 | File | Change |
 |------|--------|
-| `core/backends/lan/mdnshdiscovery.cpp` | Hard restart: `onStop(); onStart();` on network change |
-| `core/backends/lan/lanlinkprovider.cpp` | macOS 500 ms debounce; rebind UDP 1716 before broadcast + mDNS restart |
+| `core/backends/lan/lanlinkprovider.cpp` / `.h` | macOS 500 ms debounce; if `m_links` empty: full stop + delete/new `MdnshDiscovery` + start; else soft UDP rebind + mDNS restart; cache last peer IPs; after 3s `reconnectTrustedPeersFromCache()` |
+| `core/backends/lan/mdnsh_wrapper.cpp` | Refresh host addresses in `startAnnouncing()` |
+| `core/backends/lan/mdnshdiscovery.cpp` | Keep stop/start restart (fallback / non-macOS soft path) |
 | `indicator/serviceregister_mac.mm` | `NSWorkspaceDidWake` + `NSWorkspaceScreensDidWake` -> delayed `Daemon::forceOnNetworkChange()` |
 
 ### Why it works
-Matches what a process restart did: tear down and recreate mDNS/UDP discovery sockets, then announce/query again. Wake hooks cover display sleep, which does not go through Linux sleep D-Bus.
+When stuck unreachable, rediscovery now mirrors cold start (fresh mDNS objects + full LAN start). Direct TCP to last known peer IP covers the case where mDNS query still misses while the phone listens on 1716. Soft path while linked avoids dropping a healthy session on every wake.
 
 ### Log markers (fix path fired)
 - `KDE Connect: screens wake -> LAN rediscovery` (NSLog / `log show`)
-- `Restarting mDNS discovery after network change`
-- `Closing N sockets` / `Opened N sockets to listen for MDNS query responses`
-- Ideally: `MDNS Discovered ...` then `Reachable: true`
-
-Soft reconnect (peer opens TCP without those lines) can still happen; do not confuse with the fix path.
+- `Hard-restarting LanLinkProvider after network change` (no LAN links)
+- `Direct reconnect to trusted device ...` (TCP fallback)
+- `Restarting mDNS discovery after network change` (soft path while linked)
+- Ideally: `MDNS Discovered ...` / inbound `newTcpConnection` then `Reachable: true`
 
 ### How to verify
 1. Connect Pixel.  

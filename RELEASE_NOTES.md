@@ -3,7 +3,7 @@
 **Project:** [CrossiiDev-Studio/kdeconnect-kde](https://github.com/CrossiiDev-Studio/kdeconnect-kde)  
 **Upstream:** [invent.kde.org/network/kdeconnect-kde](https://invent.kde.org/network/kdeconnect-kde) (also mirrored at [github.com/kde/kdeconnect-kde](https://github.com/kde/kdeconnect-kde))  
 **Channel:** Debug / local macOS fixes build (not an official KDE release)  
-**Date:** 2026-12-08
+**Date:** 2026-12-09 (reconnect hard-restart follow-up)
 
 This fork packages local macOS stability and reconnect patches on top of upstream KDE Connect desktop sources. It is intended for Craft Debug builds on macOS. It is **not** an official KDE Connect release and is **not** submitted to invent.kde.org from this workflow.
 
@@ -13,7 +13,7 @@ Detailed technical write-up: [`.cursor/plans/macos-local-fixes-today.en.md`](.cu
 
 ## Highlights
 
-- More reliable reconnect after display sleep and Wi-Fi churn (hard mDNS restart, UDP rebind, macOS wake hooks).
+- More reliable reconnect after display sleep and Wi-Fi churn (wake hooks; when unreachable, full LanLinkProvider hard-restart + direct TCP fallback).
 - Fewer fatal crashes from ImageIO / KF6Notifications icon paths on macOS.
 - Menubar indicator less likely to be silently killed by Automatic Termination (TAL).
 - Private D-Bus session address applied in-process so the embedded daemon can start cleanly.
@@ -29,11 +29,12 @@ Detailed technical write-up: [`.cursor/plans/macos-local-fixes-today.en.md`](.cu
 
 **Changes:**
 
-- Hard mDNS restart on network change (`onStop` / `onStart`) instead of a soft rediscovery-only path.
-- On macOS: debounce network-change handling (~500 ms), rebind UDP 1716, then broadcast and restart mDNS.
-- Observe `NSWorkspaceDidWake` and `NSWorkspaceScreensDidWake` and call delayed `Daemon::forceOnNetworkChange()`.
+- macOS wake hooks (`NSWorkspaceDidWake` / `ScreensDidWake`) call delayed `Daemon::forceOnNetworkChange()`.
+- When LAN links are empty (stuck unreachable): full `LanLinkProvider` stop + recreate `MdnshDiscovery` + start (cold-start equivalent), then after 3s direct TCP reconnect using last known peer addresses for trusted devices.
+- When already linked: soft UDP rebind + mDNS restart only (avoids tearing down a healthy session).
+- Refresh mDNS announcer host addresses on each `startAnnouncing()`.
 
-**Files:** `core/backends/lan/mdnshdiscovery.cpp`, `core/backends/lan/lanlinkprovider.cpp`, `indicator/serviceregister_mac.mm`
+**Files:** `core/backends/lan/lanlinkprovider.cpp`, `core/backends/lan/lanlinkprovider.h`, `core/backends/lan/mdnsh_wrapper.cpp`, `core/backends/lan/mdnshdiscovery.cpp`, `indicator/serviceregister_mac.mm`
 
 ### Notification / alert ImageIO crashes
 
@@ -80,7 +81,9 @@ tail -f ~/Library/Logs/kdeconnect-debug.log
 Useful reconnect markers in logs / system log:
 
 - `KDE Connect: screens wake -> LAN rediscovery`
-- `Restarting mDNS discovery after network change`
+- `Hard-restarting LanLinkProvider after network change` (stuck / no LAN links)
+- `Direct reconnect to trusted device ...` (TCP fallback)
+- `Restarting mDNS discovery after network change` (soft path while linked)
 - `MDNS Discovered ...` then reachable again
 
 ---

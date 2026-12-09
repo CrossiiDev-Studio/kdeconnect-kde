@@ -189,6 +189,22 @@ void LanLinkProvider::debouncedOnNetworkChange()
     if (m_disabled) {
         return;
     }
+
+#ifdef Q_OS_MACOS
+    // When already linked, prefer soft rediscovery to avoid tearing down a healthy session.
+    // When stuck unreachable, soft UDP rebind + mDNS stop/start can stay silent while dns-sd
+    // still sees peers - then match cold start: stop LAN, recreate mDNS objects, start.
+    if (m_links.isEmpty()) {
+        qCDebug(KDECONNECT_CORE) << "Hard-restarting LanLinkProvider after network change";
+        onStop();
+        delete m_mdnsDiscovery;
+        m_mdnsDiscovery = new MdnshDiscovery(this);
+        onStart();
+        // If announce/query still miss the peer, try last known TCP address for trusted devices.
+        QTimer::singleShot(3000, this, &LanLinkProvider::reconnectTrustedPeersFromCache);
+        return;
+    }
+#endif
     if (!m_server->isListening()) {
         qWarning() << "TCP server not listening, not broadcasting";
         return;
@@ -205,6 +221,30 @@ void LanLinkProvider::debouncedOnNetworkChange()
 
     broadcastUdpDiscoveryPacket();
     m_mdnsDiscovery->onNetworkChange();
+}
+
+void LanLinkProvider::reconnectTrustedPeersFromCache()
+{
+    if (m_disabled) {
+        return;
+    }
+
+    const QStringList trusted = KdeConnectConfig::instance().trustedDevices();
+    for (const QString &deviceId : trusted) {
+        if (m_links.contains(deviceId)) {
+            continue;
+        }
+        const auto it = m_lastPeerAddressByDeviceId.constFind(deviceId);
+        if (it == m_lastPeerAddressByDeviceId.cend() || it->isNull()) {
+            continue;
+        }
+        int protocolVersion = KdeConnectConfig::instance().getTrustedDeviceProtocolVersion(deviceId);
+        if (protocolVersion < 8) {
+            protocolVersion = NetworkPacket::s_protocolVersion;
+        }
+        qCDebug(KDECONNECT_CORE) << "Direct reconnect to trusted device" << deviceId << "at" << *it << MIN_TCP_PORT;
+        deviceDiscovered(*it, MIN_TCP_PORT, deviceId, protocolVersion);
+    }
 }
 
 void LanLinkProvider::broadcastUdpDiscoveryPacket()
@@ -345,6 +385,9 @@ void LanLinkProvider::deviceDiscovered(const QHostAddress &address, int port, co
     }
 
     qCDebug(KDECONNECT_CORE) << "Attempting to connect to " << connectAddress << port;
+    if (!connectAddress.isNull() && !connectAddress.isLoopback()) {
+        m_lastPeerAddressByDeviceId.insert(deviceId, connectAddress);
+    }
 
     QSslSocket *socket = new QSslSocket(this);
     socket->setProxy(QNetworkProxy::NoProxy);
@@ -714,6 +757,12 @@ void LanLinkProvider::addLink(QSslSocket *socket, const DeviceInfo &deviceInfo)
         socket->abort();
         qCWarning(KDECONNECT_CORE) << "DeviceID in cert doesn't match deviceID in identity packet." << deviceInfo.id << "vs" << certDeviceId;
         return;
+    }
+
+    // Remember peer LAN address for direct reconnect when mDNS stays silent after sleep.
+    const QHostAddress peer = socket->peerAddress();
+    if (!peer.isNull() && !peer.isLoopback()) {
+        m_lastPeerAddressByDeviceId.insert(deviceInfo.id, peer);
     }
 
     // Socket disconnection will now be handled by LanDeviceLink

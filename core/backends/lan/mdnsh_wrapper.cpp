@@ -784,6 +784,8 @@ void Announcer::detectHostAddresses()
 
 void Announcer::startAnnouncing()
 {
+    // Refresh advertised addresses; stop/start alone can keep stale IPs after iface churn.
+    detectHostAddresses();
     int num_sockets = listenForQueries();
     if (num_sockets <= 0) {
         qCWarning(KDECONNECT_CORE) << "Failed to open any MDNS client sockets";

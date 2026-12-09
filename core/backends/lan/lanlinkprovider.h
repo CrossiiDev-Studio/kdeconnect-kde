@@ -92,6 +92,7 @@ private Q_SLOTS:
     void tcpPacketReceived();
     void sslErrors(const QList<QSslError> &errors);
     void debouncedOnNetworkChange();
+    void reconnectTrustedPeersFromCache();
 
 private:
     void addLink(QSslSocket *socket, const DeviceInfo &deviceInfo);
@@ -108,6 +109,8 @@ private:
     quint16 m_tcpPort;
 
     QMap<QString, LanDeviceLink *> m_links;
+    // Last successful peer LAN address per device (for direct reconnect when mDNS stays silent).
+    QMap<QString, QHostAddress> m_lastPeerAddressByDeviceId;
 
     QMap<QString, qint64> m_lastConnectionTimeByDeviceId;
     qint64 m_lastConnectionTimeByDeviceIdCleanup = 0;

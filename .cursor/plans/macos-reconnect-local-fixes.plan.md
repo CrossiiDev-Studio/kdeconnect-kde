@@ -26,7 +26,7 @@ Basis-HEAD (ohne lokale Patches): siehe `git log -1` (z.B. `b7ffcd99e` Sync po/d
 | **TAL / Automatic Termination** | LSUIElement-App ohne Fenster; macOS setzt `_kLSApplicationWouldBeTerminatedByTALKey=1` und beendet still | App tot ohne frischen Crash-Report |
 | **QMessageBox / ImageIO** | D-Bus-Fehlerdialog -> NSAlert -> ImageIO SIGBUS (Craft Debug, unvollstaendige Icons) | Crash beim Start bei kaputtem D-Bus |
 | **KF6Notifications / ImageIO** | `setPixmap` / `setIconName` -> `setContentImage` -> PNGWritePlugin SIGBUS | Crash nach Notification-Icon / Battery-Low |
-| **Stuck mDNS Discovery** | Soft-`onNetworkChange` (nur stop/start Discoverer) laesst mdns.h-Sockets stale; Linux-`login1` Sleep-Handler fehlt auf macOS | Broadcast/`forceOnNetworkChange` ohne `MDNS Discovered`; Neustart fixt sofort |
+| **Stuck mDNS Discovery** | Soft-`onNetworkChange` (stop/start auf denselben mdns.h-Objekten) bleibt stumm; Cold-Start baut frische Objekte + TCP/UDP neu; Linux-`login1` fehlt auf macOS | `screens wake`/`Restarting mDNS` ohne `MDNS Discovered`; App-Neustart fixt sofort (2026-12-09) |
 | **Keepalive-Latenz** | TCP Keepalive ~30s + 3x10s (~60s), bis dead peer erkannt wird | UI zeigt noch "Connected" / `isReachable=true` obwohl Ping tot (BUG 476747) |
 
 Unterscheide immer: **gekoppelt (paired)** vs **verbunden (reachable)**.
@@ -39,31 +39,32 @@ Ziel: Nach Wake / Network-Change Discovery **hart** neu starten (wie nach App-Ne
 
 ### Geaenderte Dateien
 
-1. **`core/backends/lan/mdnshdiscovery.cpp`**  
-   - `onNetworkChange()`: statt soft rediscover -> `onStop(); onStart();`  
-   - Log: `Restarting mDNS discovery after network change`
+1. **`core/backends/lan/lanlinkprovider.cpp` / `.h`**  
+   - macOS Debounce 500 ms  
+   - Wenn `m_links` leer: **Hard-Restart** = `onStop` + neues `MdnshDiscovery` + `onStart` (Cold-Start-Aequivalent)  
+   - Wenn Links aktiv: Soft UDP-Rebind + mDNS-Restart  
+   - Cache letzte Peer-IPs; nach 3s `reconnectTrustedPeersFromCache()` (Direct-TCP)
 
-2. **`core/backends/lan/lanlinkprovider.cpp`**  
-   - macOS: Debounce-Timer 500 ms nach Network-Change  
-   - `debouncedOnNetworkChange()`: UDP-Socket (Port 1716) schliessen und neu binden, dann Broadcast + mDNS-Restart
+2. **`core/backends/lan/mdnsh_wrapper.cpp`**  
+   - `startAnnouncing()` ruft `detectHostAddresses()` auf
 
-3. **`indicator/serviceregister_mac.mm`**  
-   - `NSWorkspaceDidWakeNotification` + `NSWorkspaceScreensDidWakeNotification`  
-   - nach 500 ms: `Daemon::forceOnNetworkChange()`  
-   - zusaetzlich: `disableAutomaticTermination` / `disableSuddenTermination` (TAL)
+3. **`core/backends/lan/mdnshdiscovery.cpp`**  
+   - Fallback: `onStop(); onStart();`
+
+4. **`indicator/serviceregister_mac.mm`**  
+   - Wake-Hooks -> `forceOnNetworkChange()`; TAL disable
 
 ### Warum das hilft
 
-Display-Sleep droppt oft den LAN-Link ohne Linux-`PrepareForSleep`. Soft-mDNS blieb stecken (dns-sd sah Peers, App nicht). Hartes Socket-Rebound + Wake-Hook loest denselben Zustand wie ein Prozess-Neustart, ohne die App zu killen.
+Soft-mDNS blieb trotz Wake/Broadcast stumm (`dns-sd` sah Pixel). App-Neustart half, weil frische mDNS-Objekte + UDP/TCP-Start die Phone-Inbound-Connection ausloesten. Hard-Restart ohne Prozess-Kill bildet das nach; Direct-TCP deckt den Rest ab.
 
 ### Log-Marker (Fix-Pfad aktiv)
 
-- `KDE Connect: screens wake -> LAN rediscovery` (NSLog / unified log)
-- `Restarting mDNS discovery after network change`
-- `Closing N sockets` / `Opened N sockets...`
-- ideal danach: `MDNS Discovered` / `Reachable: true`
-
-Soft-Reconnect ohne diese Zeilen ist weiterhin moeglich (Peer initiiert TCP) - nicht mit Fix-Pfad verwechseln.
+- `KDE Connect: screens wake -> LAN rediscovery`
+- `Hard-restarting LanLinkProvider after network change`
+- `Direct reconnect to trusted device ...`
+- Soft: `Restarting mDNS discovery after network change`
+- ideal: `MDNS Discovered` / `newTcpConnection` / `Reachable: true`
 
 ---
 
