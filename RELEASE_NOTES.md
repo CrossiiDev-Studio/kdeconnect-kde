@@ -3,7 +3,7 @@
 **Project:** [CrossiiDev-Studio/kdeconnect-kde](https://github.com/CrossiiDev-Studio/kdeconnect-kde)  
 **Upstream:** [invent.kde.org/network/kdeconnect-kde](https://invent.kde.org/network/kdeconnect-kde) (also mirrored at [github.com/kde/kdeconnect-kde](https://github.com/kde/kdeconnect-kde))  
 **Channel:** Debug / local macOS fixes build (not an official KDE release)  
-**Date:** 2026-12-10 (Direct-TCP HostUnreachable follow-up)
+**Date:** 2026-12-10 (quit/relaunch + Direct-TCP follow-up)
 
 This fork packages local macOS stability and reconnect patches on top of upstream KDE Connect desktop sources. It is intended for Craft Debug builds on macOS. It is **not** an official KDE Connect release and is **not** submitted to invent.kde.org from this workflow.
 
@@ -21,10 +21,22 @@ Detailed technical write-up: [`.cursor/plans/macos-local-fixes-today.en.md`](.cu
 - Menubar tray icon loads from a bundled Qt resource (no missing Craft icon path).
 - “Open app” launches `kdeconnect-app` from inside the `.app` bundle.
 - Direct-TCP after hard-restart binds to the LAN interface and retries (avoids Qt “Host unreachable” while OS ping works).
+- After Quit, the app can be started again (private dbus cleanup + Craft dbus path without relying only on a live `craftRoot` env).
 
 ---
 
 ## Changes
+
+### Cannot relaunch after Quit
+
+**Problem:** Closing the menubar app left orphan Craft `dbus-daemon` processes and/or an empty `/tmp/private_dbus_address`. Dock/Finder relaunch without Craft env could not find `dbus-daemon` and exited after ~15s.
+
+**Changes:**
+
+- Stronger `stopDBusDaemon` cleanup; resolve dbus via `craftRoot`/`KDEROOT`/local Craft fallback; kill stale private dbus on start.
+- Debug script exports `craftRoot`/`KDEROOT` and kills orphan dbus; `Info.plist` `LSEnvironment` for Dock relaunch.
+
+**Files:** `core/dbushelper.cpp`, `core/dbushelper.h`, `indicator/main.cpp`, `indicator/Info.plist`, `scripts/macos-debug/run-kdeconnect-debug.sh`
 
 ### Direct-TCP HostUnreachable after hard-restart
 

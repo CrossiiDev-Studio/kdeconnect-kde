@@ -34,11 +34,20 @@
     <string>Bluetooth is an alternative to WiFi to pair your device</string>
     <key>LSUIElement</key>
     <string>1</string>
+    <!-- Craft Debug: Dock/Finder relaunch needs these so private dbus-daemon can be found -->
+    <key>LSEnvironment</key>
+    <dict>
+        <key>craftRoot</key>
+        <string>/Users/dominiklieger/_Apps/CraftRoot/craft</string>
+        <key>KDEROOT</key>
+        <string>/Users/dominiklieger/_Apps/CraftRoot</string>
+    </dict>
     <!-- Keep menubar indicator alive: macOS otherwise auto-terminates idle LSUIElement apps -->
     <key>NSSupportsAutomaticTermination</key>
     <false/>
     <key>NSSupportsSuddenTermination</key>
     <false/>
+
     <key>NSHighResolutionCapable</key>
     <string>True</string>
     <key>NSServices</key>

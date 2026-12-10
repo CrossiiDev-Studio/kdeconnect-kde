@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QFile>
+#include <QFileInfo>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -60,15 +61,49 @@ void unsetLaunchctlEnv()
     unsetLaunchdDBusEnv.waitForFinished();
 }
 
+static QString craftPrefix()
+{
+    const QByteArray craftRoot = qgetenv("craftRoot"); // typically .../CraftRoot/craft
+    if (!craftRoot.isEmpty()) {
+        return QFileInfo(QString::fromLocal8Bit(craftRoot) + QLatin1String("/..")).absoluteFilePath();
+    }
+    const QByteArray kdeRoot = qgetenv("KDEROOT");
+    if (!kdeRoot.isEmpty()) {
+        return QString::fromLocal8Bit(kdeRoot);
+    }
+    // Local Craft Debug deploy fallback (CrossiiDev-Studio macOS builds).
+    const QString localCraft = QStringLiteral("/Users/dominiklieger/_Apps/CraftRoot");
+    if (QFile::exists(localCraft + QLatin1String("/bin/dbus-daemon"))) {
+        return localCraft;
+    }
+    return {};
+}
+
+static void cleanupPrivateDBusArtifacts()
+{
+    unsetLaunchctlEnv();
+    qunsetenv(DBUS_LAUNCHD_SESSION_BUS_SOCKET.toUtf8().constData());
+    qunsetenv("DBUS_SESSION_BUS_ADDRESS");
+    QFile::remove(PrivateDBusAddressPath);
+}
+
 void stopDBusDaemon()
 {
     if (m_dbusProcess != nullptr) {
+        const qint64 pid = m_dbusProcess->processId();
         m_dbusProcess->terminate();
-        m_dbusProcess->waitForFinished();
+        if (!m_dbusProcess->waitForFinished(3000)) {
+            m_dbusProcess->kill();
+            m_dbusProcess->waitForFinished(2000);
+        }
         delete m_dbusProcess;
         m_dbusProcess = nullptr;
-        unsetLaunchctlEnv();
+        // Belt-and-suspenders: SIGTERM to parent sometimes leaves the child reparented to launchd.
+        if (pid > 0) {
+            QProcess::execute(QStringLiteral("kill"), {QStringLiteral("-TERM"), QString::number(pid)});
+        }
     }
+    cleanupPrivateDBusArtifacts();
 }
 
 int startDBusDaemon()
@@ -79,22 +114,46 @@ int startDBusDaemon()
 
     qAddPostRoutine(stopDBusDaemon);
 
-    // Unset launchctl env and private dbus addr file, avoid block
-    unsetLaunchctlEnv();
-    QFile privateDBusAddressFile(PrivateDBusAddressPath);
-    if (privateDBusAddressFile.exists()) {
-        privateDBusAddressFile.resize(0);
+    // Always clear stale launchctl/env/address from a previous quit that skipped cleanup.
+    cleanupPrivateDBusArtifacts();
+
+    const QString prefix = craftPrefix();
+    // Previous SIGTERM/pkill exits often leave Craft private dbus-daemons reparented to launchd.
+    if (!prefix.isEmpty()) {
+        QProcess::execute(QStringLiteral("pkill"), {QStringLiteral("-f"), prefix + QLatin1String("/bin/dbus-daemon --print-address")});
+    }
+    QStringList dbusSearchPaths = {QCoreApplication::applicationDirPath()};
+    if (!prefix.isEmpty()) {
+        dbusSearchPaths << prefix + QLatin1String("/bin");
+    }
+    QString dbusDaemonExecutable = QStandardPaths::findExecutable(QStringLiteral("dbus-daemon"), dbusSearchPaths);
+    if (dbusDaemonExecutable.isEmpty()) {
+        dbusDaemonExecutable = QStandardPaths::findExecutable(QStringLiteral("dbus-daemon"));
     }
 
-    QString kdeconnectDBusConfiguration;
-    QString dbusDaemonExecutable = QStandardPaths::findExecutable(QStringLiteral("dbus-daemon"), {QCoreApplication::applicationDirPath()});
-    if (!dbusDaemonExecutable.isNull()) {
-        kdeconnectDBusConfiguration = QStandardPaths::locate(QStandardPaths::AppDataLocation, QStringLiteral("dbus-1/session.conf"));
-    } else {
-        // macOS Debug env
-        dbusDaemonExecutable = QLatin1String(qgetenv("craftRoot")) + QLatin1String("/../bin/dbus-daemon");
-        kdeconnectDBusConfiguration = QLatin1String(qgetenv("craftRoot")) + QLatin1String("/../share/dbus-1/session.conf");
+    QString kdeconnectDBusConfiguration = QStandardPaths::locate(QStandardPaths::AppDataLocation, QStringLiteral("dbus-1/session.conf"));
+    if (kdeconnectDBusConfiguration.isEmpty() && !prefix.isEmpty()) {
+        kdeconnectDBusConfiguration = prefix + QLatin1String("/share/dbus-1/session.conf");
     }
+
+    if (dbusDaemonExecutable.isEmpty() || !QFile::exists(dbusDaemonExecutable)) {
+        qCCritical(KDECONNECT_CORE) << "dbus-daemon not found. Set craftRoot/KDEROOT or install dbus into the app bundle.";
+        return -1;
+    }
+    if (kdeconnectDBusConfiguration.isEmpty() || !QFile::exists(kdeconnectDBusConfiguration)) {
+        qCCritical(KDECONNECT_CORE) << "dbus session.conf not found at" << kdeconnectDBusConfiguration;
+        return -1;
+    }
+
+    // Truncate address file for the new daemon stdout
+    {
+        QFile privateDBusAddressFile(PrivateDBusAddressPath);
+        if (!privateDBusAddressFile.open(QFile::WriteOnly | QFile::Truncate)) {
+            qCCritical(KDECONNECT_CORE) << "Cannot prepare private dbus address file";
+            return -1;
+        }
+    }
+
     m_dbusProcess = new QProcess();
     m_dbusProcess->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
     m_dbusProcess->setProgram(dbusDaemonExecutable);
@@ -107,12 +166,19 @@ int startDBusDaemon()
     m_dbusProcess->setWorkingDirectory(QCoreApplication::applicationDirPath());
     m_dbusProcess->setStandardOutputFile(PrivateDBusAddressPath);
     m_dbusProcess->start();
-    m_dbusProcess->waitForStarted();
+    if (!m_dbusProcess->waitForStarted(5000)) {
+        qCCritical(KDECONNECT_CORE) << "Failed to start dbus-daemon:" << m_dbusProcess->errorString() << dbusDaemonExecutable;
+        delete m_dbusProcess;
+        m_dbusProcess = nullptr;
+        cleanupPrivateDBusArtifacts();
+        return -1;
+    }
 
     QFile dbusAddressFile(PrivateDBusAddressPath);
 
     if (!dbusAddressFile.open(QFile::ReadOnly | QFile::Text)) {
         qCCritical(KDECONNECT_CORE) << "Private DBus enabled but error read private dbus address conf";
+        stopDBusDaemon();
         return -1;
     }
 
@@ -126,11 +192,14 @@ int startDBusDaemon()
         qCDebug(KDECONNECT_CORE) << "Retry reading private DBus address";
         QThread::msleep(100);
         retry++;
+        // Re-open: QFile may not see appended stdout without seek
+        dbusAddressFile.seek(0);
         addr = in.readLine(); // Read until first not empty line
     }
 
     if (addr.length() == 0) {
         qCCritical(KDECONNECT_CORE) << "Private DBus enabled but read private dbus address failed";
+        stopDBusDaemon();
         return -2;
     }
 
@@ -139,6 +208,7 @@ int startDBusDaemon()
     QRegularExpressionMatch path;
     if (!addr.contains(QRegularExpression(QStringLiteral("path=(?<path>/tmp/dbus-[A-Za-z0-9]+)")), &path)) {
         qCCritical(KDECONNECT_CORE) << "Fail to parse dbus address";
+        stopDBusDaemon();
         return -3;
     }
 
@@ -146,6 +216,7 @@ int startDBusDaemon()
     qCDebug(KDECONNECT_CORE) << "DBus address: " << dbusAddress;
     if (dbusAddress.isEmpty()) {
         qCCritical(KDECONNECT_CORE) << "Fail to extract dbus address";
+        stopDBusDaemon();
         return -4;
     }
 
@@ -159,6 +230,7 @@ int startDBusDaemon()
 
     if (!QDBusConnection::sessionBus().isConnected()) {
         qCCritical(KDECONNECT_CORE) << "Invalid env:" << dbusAddress;
+        stopDBusDaemon();
         return -5;
     }
 

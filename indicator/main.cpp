@@ -70,6 +70,10 @@ int main(int argc, char **argv)
         qCritical() << "Cannot connect to DBus, KDE Connect will quit. status=" << dbusStatus;
         return dbusStatus;
     }
+    // Post-routines alone can be skipped on some termination paths; aboutToQuit is reliable for menu Quit.
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, []() {
+        DBusHelper::stopDBusDaemon();
+    });
 #endif
 
     IndicatorHelper helper;

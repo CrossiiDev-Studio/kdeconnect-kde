@@ -34,7 +34,7 @@ if [[ -d "${APP_FW}" ]]; then
   shopt -u nullglob
 fi
 
-# Stop previous instances of this app (not system dbus)
+# Stop previous instances of this app
 if pgrep -qf "${BUNDLE}/Contents/MacOS/"; then
   echo "Beende laufende Instanz ..."
   osascript -e 'tell application "KDE Connect" to quit' 2>/dev/null || true
@@ -51,6 +51,13 @@ if [[ -f "${PID_FILE}" ]]; then
   rm -f "${PID_FILE}"
 fi
 
+# Orphan private dbus-daemons from prior quits (PPID 1) block clean relaunch / leave stale sockets.
+if pgrep -qf "${CRAFTROOT}/bin/dbus-daemon"; then
+  echo "Beende verwaiste Craft dbus-daemon Prozesse ..."
+  pkill -f "${CRAFTROOT}/bin/dbus-daemon" 2>/dev/null || true
+  sleep 1
+fi
+
 # Craft runtime env
 export CRAFT_PYTHON_BIN="${CRAFT_PYTHON_BIN:-/usr/local/bin/python3}"
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:${PATH:-}"
@@ -59,6 +66,10 @@ set +u
 # shellcheck disable=SC1091
 source "${CRAFTROOT}/craft/craftenv.sh"
 set -u
+
+# Explicit for dbushelper (Finder/Dock often lack these; script must always set them)
+export craftRoot="${craftRoot:-${CRAFTROOT}/craft}"
+export KDEROOT="${KDEROOT:-${CRAFTROOT}}"
 
 export DYLD_LIBRARY_PATH="${CRAFTROOT}/lib:${APP_FW}:${DYLD_LIBRARY_PATH:-}"
 export DYLD_FRAMEWORK_PATH="${CRAFTROOT}/lib:${DYLD_FRAMEWORK_PATH:-}"
