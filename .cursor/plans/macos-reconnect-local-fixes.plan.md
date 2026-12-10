@@ -27,6 +27,7 @@ Basis-HEAD (ohne lokale Patches): siehe `git log -1` (z.B. `b7ffcd99e` Sync po/d
 | **QMessageBox / ImageIO** | D-Bus-Fehlerdialog -> NSAlert -> ImageIO SIGBUS (Craft Debug, unvollstaendige Icons) | Crash beim Start bei kaputtem D-Bus |
 | **KF6Notifications / ImageIO** | `setPixmap` / `setIconName` -> `setContentImage` -> PNGWritePlugin SIGBUS | Crash nach Notification-Icon / Battery-Low |
 | **Stuck mDNS Discovery** | Soft-`onNetworkChange` (stop/start auf denselben mdns.h-Objekten) bleibt stumm; Cold-Start baut frische Objekte + TCP/UDP neu; Linux-`login1` fehlt auf macOS | `screens wake`/`Restarting mDNS` ohne `MDNS Discovered`; App-Neustart fixt sofort (2026-12-09) |
+| **Direct-TCP HostUnreachable** | Nach Hard-Restart: Qt `connectToHost` ohne lokalen Bind → oft falsche Source (z.B. lo0-Alias `127.25.x`); OS-Ping/nc via en0 ok, Qt ~5ms `NetworkError`; Cold-Start waehlt Route frisch | Hard-Restart + Direct-TCP scheitern stundenlang trotz erreichbarem Pixel (2026-12-10) |
 | **Keepalive-Latenz** | TCP Keepalive ~30s + 3x10s (~60s), bis dead peer erkannt wird | UI zeigt noch "Connected" / `isReachable=true` obwohl Ping tot (BUG 476747) |
 
 Unterscheide immer: **gekoppelt (paired)** vs **verbunden (reachable)**.
@@ -41,9 +42,11 @@ Ziel: Nach Wake / Network-Change Discovery **hart** neu starten (wie nach App-Ne
 
 1. **`core/backends/lan/lanlinkprovider.cpp` / `.h`**  
    - macOS Debounce 500 ms  
-   - Wenn `m_links` leer: **Hard-Restart** = `onStop` + neues `MdnshDiscovery` + `onStart` (Cold-Start-Aequivalent)  
+   - Wenn `m_links` leer: **Hard-Restart** = `onStop` + neues `MdnshDiscovery` + neues `Server` + `onStart`  
    - Wenn Links aktiv: Soft UDP-Rebind + mDNS-Restart  
-   - Cache letzte Peer-IPs; nach 3s `reconnectTrustedPeersFromCache()` (Direct-TCP)
+   - Cache letzte Peer-IPs; gestaffelte Retries (1.5/4/8/15s): mDNS-Requery + Direct-TCP  
+   - Outbound `QSslSocket` auf macOS an LAN-IPv4 (gleiche Subnetz) binden vor `connectToHost`  
+   - UDP-Broadcast: Loopback-Interfaces/`127.x`-Aliase ueberspringen
 
 2. **`core/backends/lan/mdnsh_wrapper.cpp`**  
    - `startAnnouncing()` ruft `detectHostAddresses()` auf
@@ -62,6 +65,8 @@ Soft-mDNS blieb trotz Wake/Broadcast stumm (`dns-sd` sah Pixel). App-Neustart ha
 
 - `KDE Connect: screens wake -> LAN rediscovery`
 - `Hard-restarting LanLinkProvider after network change`
+- `Outbound socket bound to QHostAddress("192.168.178.x")`
+- `Stuck-unreachable reconnect attempt after … ms`
 - `Direct reconnect to trusted device ...`
 - Soft: `Restarting mDNS discovery after network change`
 - ideal: `MDNS Discovered` / `newTcpConnection` / `Reachable: true`

@@ -12,7 +12,7 @@ This is **not** an official KDE Connect release. Patches here target macOS menub
 
 ### What this fork adds (macOS)
 
-- Wake-driven rediscovery; when stuck unreachable, full LanLinkProvider hard-restart + direct TCP fallback to last peer IP
+- Wake-driven rediscovery; when stuck unreachable, hard-restart (mDNS + TCP server) + LAN-bound Direct-TCP with retries
 - Avoid ImageIO `SIGBUS` crashes from notification/alert icons (text-only notifications on macOS)
 - Disable Automatic Termination / Sudden Termination for the LSUIElement indicator
 - Apply private D-Bus address in-process (`qputenv`) so the embedded daemon can attach to the session bus

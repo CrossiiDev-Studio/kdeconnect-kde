@@ -3,7 +3,7 @@
 **Project:** [CrossiiDev-Studio/kdeconnect-kde](https://github.com/CrossiiDev-Studio/kdeconnect-kde)  
 **Upstream:** [invent.kde.org/network/kdeconnect-kde](https://invent.kde.org/network/kdeconnect-kde) (also mirrored at [github.com/kde/kdeconnect-kde](https://github.com/kde/kdeconnect-kde))  
 **Channel:** Debug / local macOS fixes build (not an official KDE release)  
-**Date:** 2026-12-09 (menubar icon + Open App follow-up)
+**Date:** 2026-12-10 (Direct-TCP HostUnreachable follow-up)
 
 This fork packages local macOS stability and reconnect patches on top of upstream KDE Connect desktop sources. It is intended for Craft Debug builds on macOS. It is **not** an official KDE Connect release and is **not** submitted to invent.kde.org from this workflow.
 
@@ -20,10 +20,23 @@ Detailed technical write-up: [`.cursor/plans/macos-local-fixes-today.en.md`](.cu
 - Helper scripts for Craft Debug launch and continuous logging.
 - Menubar tray icon loads from a bundled Qt resource (no missing Craft icon path).
 - “Open app” launches `kdeconnect-app` from inside the `.app` bundle.
+- Direct-TCP after hard-restart binds to the LAN interface and retries (avoids Qt “Host unreachable” while OS ping works).
 
 ---
 
 ## Changes
+
+### Direct-TCP HostUnreachable after hard-restart
+
+**Problem:** After display sleep, hard-restart + Direct-TCP failed instantly with Qt `NetworkError` (“Host unreachable”) even though the Pixel answered ping/TCP 1716. Only a full process restart restored mDNS/SSL.
+
+**Changes:**
+
+- Bind outbound `QSslSocket` to a same-subnet LAN IPv4 before `connectToHost` (skip lo0 / `127.x` aliases).
+- Recreate the TCP `Server` on hard-restart; schedule staggered Direct-TCP + mDNS re-query attempts.
+- Skip loopback interfaces when broadcasting UDP discovery.
+
+**Files:** `core/backends/lan/lanlinkprovider.cpp`, `core/backends/lan/lanlinkprovider.h`
 
 ### Menubar icon missing / Open App broken (Craft Debug)
 
@@ -95,7 +108,7 @@ Useful reconnect markers in logs / system log:
 
 - `KDE Connect: screens wake -> LAN rediscovery`
 - `Hard-restarting LanLinkProvider after network change` (stuck / no LAN links)
-- `Direct reconnect to trusted device ...` (TCP fallback)
+- `Outbound socket bound to ...` then `Direct reconnect` / `Stuck-unreachable reconnect attempt`
 - `Restarting mDNS discovery after network change` (soft path while linked)
 - `MDNS Discovered ...` then reachable again
 

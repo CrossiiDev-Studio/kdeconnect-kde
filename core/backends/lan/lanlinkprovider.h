@@ -103,6 +103,10 @@ private:
     bool isProtocolDowngrade(const QString &deviceId, int protocolVersion) const;
     bool rateLimitByIp(const QHostAddress &address);
     bool rateLimitByDeviceId(const QString &deviceId);
+#ifdef Q_OS_MACOS
+    void hardRestartLanStack();
+    void scheduleTrustedPeerReconnectAttempts();
+#endif
 
     Server *m_server;
     QUdpSocket m_udpSocket;
@@ -111,6 +115,10 @@ private:
     QMap<QString, LanDeviceLink *> m_links;
     // Last successful peer LAN address per device (for direct reconnect when mDNS stays silent).
     QMap<QString, QHostAddress> m_lastPeerAddressByDeviceId;
+#ifdef Q_OS_MACOS
+    // Bumps when a new hard-restart schedules reconnect attempts; cancels stale timers.
+    int m_reconnectGeneration = 0;
+#endif
 
     QMap<QString, qint64> m_lastConnectionTimeByDeviceId;
     qint64 m_lastConnectionTimeByDeviceIdCleanup = 0;

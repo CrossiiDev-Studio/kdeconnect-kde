@@ -171,7 +171,7 @@ When stuck unreachable, rediscovery now mirrors cold start (fresh mDNS objects +
 ### Log markers (fix path fired)
 - `KDE Connect: screens wake -> LAN rediscovery` (NSLog / `log show`)
 - `Hard-restarting LanLinkProvider after network change` (no LAN links)
-- `Direct reconnect to trusted device ...` (TCP fallback)
+- `Outbound socket bound to ...` then Direct-TCP / `Stuck-unreachable reconnect attempt`
 - `Restarting mDNS discovery after network change` (soft path while linked)
 - Ideally: `MDNS Discovered ...` / inbound `newTcpConnection` then `Reachable: true`
 

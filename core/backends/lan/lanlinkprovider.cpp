@@ -50,6 +50,41 @@ static const long MILLIS_DELAY_BETWEEN_CONNECTIONS_TO_SAME_DEVICE = 500;
 
 static const int MAX_TRACKED_CONNECTION_TIMES = 1024;
 
+#ifdef Q_OS_MACOS
+// Prefer a local IPv4 on the same subnet as the peer (skip loopback aliases like 127.25.x on lo0).
+// Without an explicit bind, Qt can pick a non-LAN source after sleep and fail instantly with
+// QAbstractSocket::NetworkError ("Host unreachable") while OS ping/nc via en0 still work.
+static QHostAddress localIpv4ForPeer(const QHostAddress &peer)
+{
+    if (peer.protocol() != QAbstractSocket::IPv4Protocol || peer.isNull() || peer.isLoopback()) {
+        return {};
+    }
+
+    const quint32 peerIp = peer.toIPv4Address();
+    QHostAddress bestAnyLan;
+    for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
+        const auto flags = iface.flags();
+        if (!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning) || (flags & QNetworkInterface::IsLoopBack)) {
+            continue;
+        }
+        for (const QNetworkAddressEntry &entry : iface.addressEntries()) {
+            const QHostAddress ip = entry.ip();
+            if (ip.protocol() != QAbstractSocket::IPv4Protocol || ip.isLoopback()) {
+                continue;
+            }
+            const quint32 mask = entry.netmask().toIPv4Address();
+            if (mask != 0 && (ip.toIPv4Address() & mask) == (peerIp & mask)) {
+                return ip;
+            }
+            if (bestAnyLan.isNull()) {
+                bestAnyLan = ip;
+            }
+        }
+    }
+    return bestAnyLan;
+}
+#endif
+
 LanLinkProvider::LanLinkProvider(bool testMode, bool isDisabled)
     : m_server(new Server(this))
     , m_udpSocket(this)
@@ -193,15 +228,10 @@ void LanLinkProvider::debouncedOnNetworkChange()
 #ifdef Q_OS_MACOS
     // When already linked, prefer soft rediscovery to avoid tearing down a healthy session.
     // When stuck unreachable, soft UDP rebind + mDNS stop/start can stay silent while dns-sd
-    // still sees peers - then match cold start: stop LAN, recreate mDNS objects, start.
+    // still sees peers - then match cold start: stop LAN, recreate mDNS + TCP server, start.
     if (m_links.isEmpty()) {
-        qCDebug(KDECONNECT_CORE) << "Hard-restarting LanLinkProvider after network change";
-        onStop();
-        delete m_mdnsDiscovery;
-        m_mdnsDiscovery = new MdnshDiscovery(this);
-        onStart();
-        // If announce/query still miss the peer, try last known TCP address for trusted devices.
-        QTimer::singleShot(3000, this, &LanLinkProvider::reconnectTrustedPeersFromCache);
+        hardRestartLanStack();
+        scheduleTrustedPeerReconnectAttempts();
         return;
     }
 #endif
@@ -222,6 +252,45 @@ void LanLinkProvider::debouncedOnNetworkChange()
     broadcastUdpDiscoveryPacket();
     m_mdnsDiscovery->onNetworkChange();
 }
+
+#ifdef Q_OS_MACOS
+void LanLinkProvider::hardRestartLanStack()
+{
+    qCDebug(KDECONNECT_CORE) << "Hard-restarting LanLinkProvider after network change";
+    onStop();
+    delete m_mdnsDiscovery;
+    m_mdnsDiscovery = nullptr;
+    // Recreate the TCP server too: close()/listen() alone can leave Qt's macOS network path
+    // stale so outbound connectToHost fails with HostUnreachable until process restart.
+    delete m_server;
+    m_server = new Server(this);
+    m_server->setProxy(QNetworkProxy::NoProxy);
+    connect(m_server, &QTcpServer::newConnection, this, &LanLinkProvider::newTcpConnection);
+    m_mdnsDiscovery = new MdnshDiscovery(this);
+    onStart();
+}
+
+void LanLinkProvider::scheduleTrustedPeerReconnectAttempts()
+{
+    const int generation = ++m_reconnectGeneration;
+    // Staggered Direct-TCP + mDNS re-query: first attempt often hits HostUnreachable right after
+    // wake/hard-restart even when the peer is reachable via OS sockets.
+    static const int delaysMs[] = {1500, 4000, 8000, 15000};
+    for (int delayMs : delaysMs) {
+        QTimer::singleShot(delayMs, this, [this, generation, delayMs]() {
+            if (m_disabled || generation != m_reconnectGeneration || !m_links.isEmpty()) {
+                return;
+            }
+            qCDebug(KDECONNECT_CORE) << "Stuck-unreachable reconnect attempt after" << delayMs << "ms";
+            if (m_mdnsDiscovery) {
+                m_mdnsDiscovery->onNetworkChange();
+            }
+            broadcastUdpDiscoveryPacket();
+            reconnectTrustedPeersFromCache();
+        });
+    }
+}
+#endif
 
 void LanLinkProvider::reconnectTrustedPeersFromCache()
 {
@@ -287,15 +356,18 @@ void LanLinkProvider::sendUdpDiscoveryPacket(const QList<QHostAddress> &addresse
     QUdpSocket sendSocket;
     sendSocket.setProxy(QNetworkProxy::NoProxy);
     for (const QNetworkInterface &iface : QNetworkInterface::allInterfaces()) {
-        if ((iface.flags() & QNetworkInterface::IsUp) && (iface.flags() & QNetworkInterface::IsRunning)) {
-            for (const QNetworkAddressEntry &ifaceAddress : iface.addressEntries()) {
-                QHostAddress sourceAddress = ifaceAddress.ip();
-                if (sourceAddress.protocol() == QAbstractSocket::IPv4Protocol && sourceAddress != QHostAddress::LocalHost) {
-                    qCDebug(KDECONNECT_CORE) << "Broadcasting as" << sourceAddress;
-                    sendSocket.bind(sourceAddress);
-                    sendUdpDiscoveryPacket(sendSocket, addresses);
-                    sendSocket.close();
-                }
+        const auto flags = iface.flags();
+        // Skip lo0 entirely: macOS can have extra 127.x aliases that are not QHostAddress::LocalHost.
+        if (!(flags & QNetworkInterface::IsUp) || !(flags & QNetworkInterface::IsRunning) || (flags & QNetworkInterface::IsLoopBack)) {
+            continue;
+        }
+        for (const QNetworkAddressEntry &ifaceAddress : iface.addressEntries()) {
+            QHostAddress sourceAddress = ifaceAddress.ip();
+            if (sourceAddress.protocol() == QAbstractSocket::IPv4Protocol && !sourceAddress.isLoopback()) {
+                qCDebug(KDECONNECT_CORE) << "Broadcasting as" << sourceAddress;
+                sendSocket.bind(sourceAddress);
+                sendUdpDiscoveryPacket(sendSocket, addresses);
+                sendSocket.close();
             }
         }
     }
@@ -391,6 +463,16 @@ void LanLinkProvider::deviceDiscovered(const QHostAddress &address, int port, co
 
     QSslSocket *socket = new QSslSocket(this);
     socket->setProxy(QNetworkProxy::NoProxy);
+#ifdef Q_OS_MACOS
+    const QHostAddress localBind = localIpv4ForPeer(connectAddress);
+    if (!localBind.isNull()) {
+        if (!socket->bind(localBind)) {
+            qCDebug(KDECONNECT_CORE) << "Outbound bind to" << localBind << "failed:" << socket->errorString();
+        } else {
+            qCDebug(KDECONNECT_CORE) << "Outbound socket bound to" << localBind;
+        }
+    }
+#endif
     connect(socket, &QAbstractSocket::errorOccurred, this, [this, socket, connectAddress](QAbstractSocket::SocketError socketError) {
         qCWarning(KDECONNECT_CORE) << socket->errorString() << socketError;
         recoverConnectionError(connectAddress);
